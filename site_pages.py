@@ -6,7 +6,8 @@ Usage:
 
 build_report_cards.py runs this at the end of its own build and hands over the saves it has already
 read; run on its own, only the newest save is read, so the progression page has no summer rollover and
-the player stats of earlier seasons lack the players who have since retired.
+the player stats lack the players the game dropped during a season or who left after its last save
+(retirees still come from the newest save's retired files).
 """
 import argparse
 import datetime
@@ -75,6 +76,24 @@ def age_on(p, day):
     return day.year - b.year - ((day.month, day.day) < (b.month, b.day))
 
 
+def season_name(y):
+    """'2027-28' for the season that starts in y."""
+    return f"{y}-{(y + 1) % 100:02d}"
+
+
+def contract_season(day, picks):
+    """First year of the season a save's contracts count from, on its day, given its PickList.
+
+    The league year turns over on July 1, but contracts roll at the draft in late June: every deal loses a season,
+    signed extensions take over and expiring deals end. So once that June's draft is done (its picks have left the
+    PickList), the contracts count from the season starting that year."""
+    season = day.year if day.month >= 7 else day.year - 1
+    years = [p.get("Year") for p in picks or [] if p.get("Year")]
+    if day.month < 7 and years and min(years) > day.year:
+        season += 1
+    return season
+
+
 def full_name(p):
     return f"{p.get('FirstName', '')} {p.get('LastName', '')}".strip()
 
@@ -97,7 +116,8 @@ class Ctx:
         self.PL = self.sl["PlayerList"]
         self.day = self.sl["LastSaveDay"][:10]
         self.date = datetime.date.fromisoformat(self.day)
-        self.season0 = self.date.year if self.date.month >= 7 else self.date.year - 1  # first year of the league year
+        self.season0 = contract_season(self.date, self.lg.get("PickList"))  # first year of the contract season (the cap's first column)
+        self.year = self.sl["Year"]  # the season the games and stats belong to; it rolls over in September
         self.code = {int(k): t["ShortCity"] for k, t in self.lg["TeamList"].items()}
         self.league_of = {}  # a club's id in any league -> that league's abbreviation
         for L in self.sl["Leagues"].values():
@@ -110,8 +130,8 @@ class Ctx:
                 self.by_org[t].append((pid, p))
 
     def season_label(self, k=0):
-        y = self.season0 + k
-        return f"{y}-{(y + 1) % 100:02d}"
+        """The contract season k seasons on from the save's, as '2027-28'."""
+        return season_name(self.season0 + k)
 
     def base(self):
         return {"asOf": self.day, "names": site_shell.TEAM_NAMES, "home": league.HOME_TEAM}
